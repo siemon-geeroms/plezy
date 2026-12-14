@@ -763,7 +763,13 @@
     "mediaDeletionDisabledOnServer": "",
     "rate": "Бағалау",
     "playFromBeginning": "Басынан бастап ойнату",
-    "playVersion": "Нұсқаны ойнату..."
+    "playVersion": "Нұсқаны ойнату...",
+    "hideFromRecommendations": "",
+    "showInRecommendations": "",
+    "hideSeriesFromRecommendations": "",
+    "showSeriesInRecommendations": "",
+    "hiddenFromRecommendations": "",
+    "shownInRecommendations": ""
   },
   "rateSheet": {
     "title": "Бағалау",

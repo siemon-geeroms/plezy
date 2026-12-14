@@ -763,7 +763,13 @@
     "mediaDeletionDisabledOnServer": "Media deletion is turned off on this server. Turn on \"Allow media deletion\" in the server's Library settings.",
     "rate": "Rate",
     "playFromBeginning": "Play from Beginning",
-    "playVersion": "Play Version..."
+    "playVersion": "Play Version...",
+    "hideFromRecommendations": "Hide from recommendations",
+    "showInRecommendations": "Show in recommendations",
+    "hideSeriesFromRecommendations": "Hide series from recommendations",
+    "showSeriesInRecommendations": "Show series in recommendations",
+    "hiddenFromRecommendations": "\"${title}\" hidden from recommendations",
+    "shownInRecommendations": "\"${title}\" will appear in recommendations again"
   },
   "rateSheet": {
     "title": "Rate",

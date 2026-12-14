@@ -12,6 +12,7 @@ import 'package:plezy/media/server_capabilities.dart';
 import 'package:plezy/media/library_change_event.dart';
 import 'package:plezy/providers/discover_provider.dart';
 import 'package:plezy/providers/hidden_libraries_provider.dart';
+import 'package:plezy/providers/hidden_recommendation_series_provider.dart';
 import 'package:plezy/providers/libraries_provider.dart';
 import 'package:plezy/providers/multi_server_provider.dart';
 import 'package:plezy/services/data_aggregation_service.dart';
@@ -1535,6 +1536,102 @@ void main() {
       scoped.dispose();
       await settle();
       expect(aggregation.hubCalls, 1);
+    });
+  });
+
+  group('hidden recommendation series', () {
+    test(
+      'filters episodes/seasons/shows in hubs, preserves Continue Watching, and updates live without refetch',
+      () async {
+        final hiddenSeries = HiddenRecommendationSeriesProvider(profileId: 'profile-a');
+        addTearDown(hiddenSeries.dispose);
+        await hiddenSeries.hideSeries('server_1:show-hidden');
+
+        final scoped = DiscoverProvider(
+          multiServer,
+          hiddenLibraries,
+          libraries,
+          hiddenRecommendationSeries: hiddenSeries,
+          profileId: 'profile-a',
+          isProfileBinding: () => isBinding,
+          syncSystemShelf: (_, _) async {},
+        );
+        addTearDown(scoped.dispose);
+
+        final hiddenEp = _item('ep-hidden', grandparentId: 'show-hidden');
+        final hiddenSeason = _item('season-hidden', kind: MediaKind.season, parentId: 'show-hidden');
+        final hiddenShow = _item('show-hidden', kind: MediaKind.show);
+        final visibleEp = _item('ep-visible', grandparentId: 'show-visible');
+
+        aggregation.onDeckResult = () => [hiddenEp];
+        aggregation.hubsResult = () => [
+          _hub('recent', identifier: 'home.recent', items: [hiddenEp, visibleEp]),
+          _hub('only-hidden', identifier: 'tv.trending', items: [hiddenSeason, hiddenShow]),
+        ];
+
+        await scoped.load();
+        expect(aggregation.hubCalls, 1);
+        expect(scoped.onDeck.map((i) => i.id), ['ep-hidden'], reason: 'Continue Watching stays untouched');
+        expect(scoped.hubs.map((h) => h.id), ['recent']);
+        expect(scoped.hubs.single.items.map((i) => i.id), ['ep-visible']);
+
+        await hiddenSeries.hideSeries('server_1:show-visible');
+        expect(scoped.hubs, isEmpty);
+        expect(aggregation.hubCalls, 1, reason: 'hiding must not trigger a network refetch');
+
+        await hiddenSeries.unhideSeries('server_1:show-hidden');
+        expect(scoped.hubs.map((h) => h.id), ['recent', 'only-hidden']);
+        expect(scoped.hubs.first.items.map((i) => i.id), ['ep-hidden']);
+        expect(scoped.hubs.last.items.map((i) => i.id), ['season-hidden', 'show-hidden']);
+        expect(aggregation.hubCalls, 1, reason: 'unhiding restores from raw hubs without refetch');
+      },
+    );
+
+    test('delta merge retains hidden hubs from already-loaded servers in raw state', () async {
+      final hiddenSeries = HiddenRecommendationSeriesProvider(profileId: 'profile-a');
+      addTearDown(hiddenSeries.dispose);
+      await hiddenSeries.hideSeries('server_1:show-1');
+
+      final scoped = DiscoverProvider(
+        multiServer,
+        hiddenLibraries,
+        libraries,
+        hiddenRecommendationSeries: hiddenSeries,
+        profileId: 'profile-a',
+        isProfileBinding: () => isBinding,
+        syncSystemShelf: (_, _) async {},
+      );
+      addTearDown(scoped.dispose);
+
+      aggregation.onDeckResult = () => [_item('cw-1')];
+      aggregation.hubsResult = () => [
+        _hub(
+          'srv1-recent',
+          identifier: 'home.recent',
+          serverId: 'server_1',
+          items: [_item('show-1', kind: MediaKind.show, serverId: 'server_1')],
+        ),
+      ];
+
+      await scoped.load();
+      expect(scoped.hubs, isEmpty);
+
+      final client2 = _FakeClient(serverIdValue: 'server_2', serverNameValue: 'Server 2');
+      manager.debugRegisterClientForTesting(client2);
+      aggregation.hubsResult = () => [
+        _hub(
+          'srv2-recent',
+          identifier: 'home.recent',
+          serverId: 'server_2',
+          items: [_item('show-2', kind: MediaKind.show, serverId: 'server_2')],
+        ),
+      ];
+
+      await scoped.syncToOnlineServers({'server_1', 'server_2'});
+      expect(scoped.hubs.map((h) => h.id), ['srv2-recent']);
+
+      await hiddenSeries.unhideSeries('server_1:show-1');
+      expect(scoped.hubs.map((h) => h.id), ['srv1-recent', 'srv2-recent']);
     });
   });
 }

@@ -763,7 +763,13 @@
     "mediaDeletionDisabledOnServer": "",
     "rate": "Baho berish",
     "playFromBeginning": "Boshidan ijro etish",
-    "playVersion": "Versiyani ijro etish..."
+    "playVersion": "Versiyani ijro etish...",
+    "hideFromRecommendations": "",
+    "showInRecommendations": "",
+    "hideSeriesFromRecommendations": "",
+    "showSeriesInRecommendations": "",
+    "hiddenFromRecommendations": "",
+    "shownInRecommendations": ""
   },
   "rateSheet": {
     "title": "Baho berish",

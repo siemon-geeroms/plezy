@@ -330,6 +330,23 @@ sealed class MediaItem with _$MediaItem {
     return serverId != null ? buildGlobalKey(ServerId(serverId!), seriesId) : seriesId;
   }
 
+  /// Canonical global identifier of this item's series across shows, seasons,
+  /// and episodes (`serverId:seriesId`, or bare `seriesId` when no server id is
+  /// known). Returns null for non-series kinds or when the series id is absent.
+  String? canonicalSeriesGlobalKey({String? fallbackServerId}) {
+    final seriesId = switch (kind) {
+      MediaKind.show => id,
+      MediaKind.season => grandparentId ?? parentId,
+      MediaKind.episode => grandparentId,
+      _ => null,
+    };
+    if (seriesId == null || seriesId.isEmpty) return null;
+    final effectiveServerId = serverId ?? fallbackServerId;
+    return effectiveServerId != null && effectiveServerId.isNotEmpty
+        ? buildGlobalKey(ServerId(effectiveServerId), seriesId)
+        : seriesId;
+  }
+
   /// Parent rating keys for hierarchical invalidation. For an episode:
   /// `[seasonId, showId]`. For a season: `[showId]`. For a movie: `[]`.
   List<String> get parentChain => [?parentId, ?grandparentId];
@@ -462,6 +479,14 @@ sealed class MediaItem with _$MediaItem {
     }
     return title ?? '';
   }
+
+  /// Display title of this item's series across shows, seasons, and episodes.
+  String get seriesDisplayTitle => switch (kind) {
+    MediaKind.show => title ?? '',
+    MediaKind.season => grandparentTitle ?? parentTitle ?? title ?? '',
+    MediaKind.episode => grandparentTitle ?? title ?? '',
+    _ => displayTitle,
+  };
 
   /// Subtitle line shown below [displayTitle] for episodes/seasons.
   String? get displaySubtitle {

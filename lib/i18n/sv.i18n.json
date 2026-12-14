@@ -763,7 +763,13 @@
     "mediaDeletionDisabledOnServer": "",
     "rate": "Betygsätt",
     "playFromBeginning": "Spela från början",
-    "playVersion": "Spela version..."
+    "playVersion": "Spela version...",
+    "hideFromRecommendations": "",
+    "showInRecommendations": "",
+    "hideSeriesFromRecommendations": "",
+    "showSeriesInRecommendations": "",
+    "hiddenFromRecommendations": "",
+    "shownInRecommendations": ""
   },
   "rateSheet": {
     "title": "Betygsätt",

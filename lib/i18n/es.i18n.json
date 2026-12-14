@@ -763,7 +763,13 @@
     "mediaDeletionDisabledOnServer": "",
     "rate": "Calificar",
     "playFromBeginning": "Reproducir desde el inicio",
-    "playVersion": "Reproducir versión..."
+    "playVersion": "Reproducir versión...",
+    "hideFromRecommendations": "",
+    "showInRecommendations": "",
+    "hideSeriesFromRecommendations": "",
+    "showSeriesInRecommendations": "",
+    "hiddenFromRecommendations": "",
+    "shownInRecommendations": ""
   },
   "rateSheet": {
     "title": "Calificar",

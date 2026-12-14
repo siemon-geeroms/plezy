@@ -763,7 +763,13 @@
     "mediaDeletionDisabledOnServer": "",
     "rate": "Vurder",
     "playFromBeginning": "Spill fra begynnelsen",
-    "playVersion": "Spill av versjon..."
+    "playVersion": "Spill av versjon...",
+    "hideFromRecommendations": "",
+    "showInRecommendations": "",
+    "hideSeriesFromRecommendations": "",
+    "showSeriesInRecommendations": "",
+    "hiddenFromRecommendations": "",
+    "shownInRecommendations": ""
   },
   "rateSheet": {
     "title": "Vurder",

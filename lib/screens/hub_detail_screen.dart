@@ -4,11 +4,13 @@ import '../media/ids.dart';
 
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
+import 'package:provider/provider.dart';
 import '../media/library_query.dart';
 import '../media/media_hub.dart';
 import '../media/media_item.dart';
 import '../media/media_server_client.dart';
 import '../media/media_sort.dart';
+import '../providers/hidden_recommendation_series_provider.dart';
 import '../services/settings_service.dart';
 import '../widgets/settings_builder.dart';
 import '../widgets/system_bottom_inset.dart';
@@ -81,6 +83,8 @@ class _HubDetailScreenState extends State<HubDetailScreen>
   /// Key for getting a context below OverlaySheetHost
   final GlobalKey _overlayChildKey = GlobalKey();
   final FocusNode _continuationRetryFocusNode = FocusNode(debugLabel: 'hub_continuation_retry');
+  HiddenRecommendationSeriesProvider? _hiddenRecommendationSeries;
+  Set<String> _lastSeenHiddenSeriesKeys = const {};
 
   @override
   bool get hasItems => _filteredItems.isNotEmpty;
@@ -103,8 +107,8 @@ class _HubDetailScreenState extends State<HubDetailScreen>
   void initState() {
     super.initState();
     scrollController.addListener(_scheduleNextHubPageCheck);
-    _items = widget.hub.items;
-    _filteredItems = widget.hub.items;
+    _items = List.of(widget.hub.items);
+    _filteredItems = List.of(widget.hub.items);
     if (widget.hub.more) {
       _loadMoreItems();
     }
@@ -113,7 +117,32 @@ class _HubDetailScreenState extends State<HubDetailScreen>
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final nextHiddenSeries = Provider.of<HiddenRecommendationSeriesProvider?>(context, listen: false);
+    if (!identical(nextHiddenSeries, _hiddenRecommendationSeries)) {
+      _hiddenRecommendationSeries?.removeListener(_onHiddenRecommendationSeriesChanged);
+      _hiddenRecommendationSeries = nextHiddenSeries;
+      nextHiddenSeries?.addListener(_onHiddenRecommendationSeriesChanged);
+      if (nextHiddenSeries != null) {
+        if (nextHiddenSeries.isInitialized) {
+          _lastSeenHiddenSeriesKeys = Set.of(nextHiddenSeries.hiddenSeriesKeys);
+          _rebuildFilteredItems();
+        } else {
+          unawaited(
+            nextHiddenSeries.ensureInitialized().then((_) {
+              if (!mounted || !identical(_hiddenRecommendationSeries, nextHiddenSeries)) return;
+              _onHiddenRecommendationSeriesChanged();
+            }),
+          );
+        }
+      }
+    }
+  }
+
+  @override
   void dispose() {
+    _hiddenRecommendationSeries?.removeListener(_onHiddenRecommendationSeriesChanged);
     scrollController.removeListener(_scheduleNextHubPageCheck);
     disposePagination();
     _continuation.dispose();
@@ -201,15 +230,45 @@ class _HubDetailScreenState extends State<HubDetailScreen>
     };
   }
 
+  bool get _shouldFilterHiddenSeries =>
+      !widget.isInContinueWatching && !widget.hub.usesContinueWatchingAction && !_isCatalogHub;
+
+  List<MediaItem> _visibleItemsFor(List<MediaItem> source) {
+    if (!_shouldFilterHiddenSeries) return source;
+    return filterItemsForHiddenRecommendationSeries(
+      source,
+      _hiddenRecommendationSeries?.hiddenSeriesKeys ?? const {},
+      fallbackServerId: widget.hub.serverId,
+    );
+  }
+
+  void _rebuildFilteredItems() {
+    _filteredItems = List.of(_visibleItemsFor(_items));
+
+    final selectedSort = _selectedSort;
+    if (selectedSort != null) {
+      final compare = _comparatorFor(selectedSort.key) ?? _comparatorFor('titleSort')!;
+      _filteredItems.sort((a, b) => _isSortDescending ? compare(b, a) : compare(a, b));
+    }
+  }
+
+  void _onHiddenRecommendationSeriesChanged() {
+    final hiddenSeries = _hiddenRecommendationSeries;
+    if (!mounted || hiddenSeries == null) return;
+    final currentKeys = hiddenSeries.hiddenSeriesKeys;
+    if (currentKeys.length == _lastSeenHiddenSeriesKeys.length && currentKeys.containsAll(_lastSeenHiddenSeriesKeys)) {
+      return;
+    }
+    _lastSeenHiddenSeriesKeys = Set.of(currentKeys);
+    _applySort();
+    if (_usesPaginatedLoader) {
+      _scheduleNextHubPageCheck();
+    }
+  }
+
   void _applySort() {
     setState(() {
-      _filteredItems = List.from(_items);
-
-      final selectedSort = _selectedSort;
-      if (selectedSort != null) {
-        final compare = _comparatorFor(selectedSort.key) ?? _comparatorFor('titleSort')!;
-        _filteredItems.sort((a, b) => _isSortDescending ? compare(b, a) : compare(a, b));
-      }
+      _rebuildFilteredItems();
     });
     _remapFocusToFocusedItem();
   }
@@ -299,6 +358,16 @@ class _HubDetailScreenState extends State<HubDetailScreen>
     });
 
     try {
+      // Yield so didChangeDependencies binds _hiddenRecommendationSeries when
+      // initState triggers _loadMoreItems().
+      await null;
+      if (!mounted) return;
+      final hiddenSeries =
+          _hiddenRecommendationSeries ?? Provider.of<HiddenRecommendationSeriesProvider?>(context, listen: false);
+      await hiddenSeries?.ensureInitialized();
+      if (!mounted) return;
+      _lastSeenHiddenSeriesKeys = Set.of(hiddenSeries?.hiddenSeriesKeys ?? const {});
+
       List<MediaItem> items = const [];
       var totalCount = 0;
       var loadedCount = 0;
@@ -328,11 +397,11 @@ class _HubDetailScreenState extends State<HubDetailScreen>
       if (!mounted || !applied || !initialPageApplied) return;
       setState(() {
         _items = List.of(items);
-        _filteredItems = List.of(items);
         _isLoading = false;
+        _rebuildFilteredItems();
       });
+      _remapFocusToFocusedItem();
 
-      _applySort();
       if (!usesCustomLoader && !_usesPaginatedLoader && client != null && loadedCount < totalCount) {
         _replaceContinuationItems = !client.backend.usesMediaBrowserApi;
         if (_replaceContinuationItems) {
@@ -384,11 +453,15 @@ class _HubDetailScreenState extends State<HubDetailScreen>
 
   /// Swap in the merged item list and re-derive the sorted view from it.
   void _replaceItems(List<MediaItem> items) {
+    _applySortWithItems(items);
+  }
+
+  void _applySortWithItems(List<MediaItem> items) {
     setState(() {
       _items = items;
-      _filteredItems = List.of(_items);
+      _rebuildFilteredItems();
     });
-    _applySort();
+    _remapFocusToFocusedItem();
   }
 
   /// Checks for the next page once this frame is laid out. The scroll position
@@ -463,10 +536,9 @@ class _HubDetailScreenState extends State<HubDetailScreen>
       setState(() {
         final currentItemIndex = _items.indexWhere((item) => item.globalKey == source.globalKey);
         if (currentItemIndex != -1) _items[currentItemIndex] = updated;
-        final currentFilteredIndex = _filteredItems.indexWhere((item) => item.globalKey == source.globalKey);
-        if (currentFilteredIndex != -1) _filteredItems[currentFilteredIndex] = updated;
+        _rebuildFilteredItems();
       });
-      if (_selectedSort != null) _applySort();
+      _remapFocusToFocusedItem();
     } catch (e) {
       appLogger.d('Item refresh skipped for: ${source.globalKey}', error: e);
     }
@@ -517,7 +589,7 @@ class _HubDetailScreenState extends State<HubDetailScreen>
                 ),
                 if (_errorMessage != null)
                   SliverErrorState(message: _errorMessage!, onRetry: _loadMoreItems)
-                else if (_filteredItems.isEmpty && _isLoading)
+                else if (_filteredItems.isEmpty && (_isLoading || _isLoadingPage))
                   LoadingIndicatorBox.sliver
                 else if (_filteredItems.isEmpty)
                   SliverFillRemaining(child: Center(child: Text(t.hubDetail.noItemsFound)))

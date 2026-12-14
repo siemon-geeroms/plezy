@@ -769,7 +769,13 @@
     "mediaDeletionDisabledOnServer": "",
     "rate": "Оценить",
     "playFromBeginning": "Воспроизвести сначала",
-    "playVersion": "Воспроизвести версию..."
+    "playVersion": "Воспроизвести версию...",
+    "hideFromRecommendations": "",
+    "showInRecommendations": "",
+    "hideSeriesFromRecommendations": "",
+    "showSeriesInRecommendations": "",
+    "hiddenFromRecommendations": "",
+    "shownInRecommendations": ""
   },
   "rateSheet": {
     "title": "Оценить",

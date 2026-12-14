@@ -18,6 +18,7 @@ import 'package:plezy/profiles/profile_registry.dart';
 import 'package:plezy/providers/companion_remote_provider.dart';
 import 'package:plezy/providers/discover_provider.dart';
 import 'package:plezy/providers/hidden_libraries_provider.dart';
+import 'package:plezy/providers/hidden_recommendation_series_provider.dart';
 import 'package:plezy/providers/multi_server_provider.dart';
 import 'package:plezy/providers/trackers_provider.dart';
 import 'package:plezy/services/multi_server_manager.dart';
@@ -43,6 +44,7 @@ void main() {
     final graph = await _SessionGraph.create();
     final discoverProviders = <DiscoverProvider>[];
     final hiddenProviders = <HiddenLibrariesProvider>[];
+    final hiddenSeriesProviders = <HiddenRecommendationSeriesProvider>[];
     final trackerProviders = <TrackersProvider>[];
     final companionProviders = <CompanionRemoteProvider>[];
     final disposedActiveIds = <String>[];
@@ -68,6 +70,8 @@ void main() {
     await graph.profileRegistry.upsert(kids);
     await graph.storage.saveHiddenLibrariesForProfile(owner.id, {'srv:owner'});
     await graph.storage.saveHiddenLibrariesForProfile(kids.id, {'srv:kids'});
+    await graph.storage.saveHiddenRecommendationSeriesForProfile(owner.id, {'srv:owner-show'});
+    await graph.storage.saveHiddenRecommendationSeriesForProfile(kids.id, {'srv:kids-show'});
     await graph.storage.setActiveProfileId(owner.id);
     await graph.activeProfile.initialize();
 
@@ -77,6 +81,7 @@ void main() {
       profileShellBuilder: (context) => _ProfileProbeShell(
         discoverProviders: discoverProviders,
         hiddenProviders: hiddenProviders,
+        hiddenSeriesProviders: hiddenSeriesProviders,
         trackerProviders: trackerProviders,
         companionProviders: companionProviders,
         disposedActiveIds: disposedActiveIds,
@@ -92,15 +97,20 @@ void main() {
     expect(discoverProviders.single.profileId, owner.id);
     expect(discoverProviders, hasLength(1));
     expect(hiddenProviders, hasLength(1));
+    expect(hiddenSeriesProviders, hasLength(1));
     expect(companionProviders, hasLength(1));
     final ownerNavigator = profileNavigationRegistry.navigator;
     final ownerDiscover = discoverProviders.single;
     final ownerHidden = hiddenProviders.single;
+    final ownerHiddenSeries = hiddenSeriesProviders.single;
     final ownerTrackers = trackerProviders.single;
     final ownerCompanion = companionProviders.single;
     await ownerHidden.ensureInitialized();
     expect(ownerHidden.profileId, owner.id);
     expect(ownerHidden.hiddenLibraryKeys, {'srv:owner'});
+    await ownerHiddenSeries.ensureInitialized();
+    expect(ownerHiddenSeries.profileId, owner.id);
+    expect(ownerHiddenSeries.hiddenSeriesKeys, {'srv:owner-show'});
 
     await tester.tap(find.byKey(const ValueKey('push-profile-route')));
     await tester.pumpAndSettle();
@@ -120,6 +130,9 @@ void main() {
     expect(discoverProviders.last, isNot(same(ownerDiscover)));
     expect(hiddenProviders, hasLength(2));
     expect(hiddenProviders.last, isNot(same(ownerHidden)));
+    expect(hiddenSeriesProviders, hasLength(2));
+    expect(hiddenSeriesProviders.last, isNot(same(ownerHiddenSeries)));
+    expect(ownerHiddenSeries.isDisposed, isTrue);
     expect(trackerProviders, hasLength(2));
     expect(trackerProviders.last, isNot(same(ownerTrackers)));
     expect(ownerTrackers.isDisposed, isTrue);
@@ -129,6 +142,9 @@ void main() {
     await hiddenProviders.last.ensureInitialized();
     expect(hiddenProviders.last.profileId, kids.id);
     expect(hiddenProviders.last.hiddenLibraryKeys, {'srv:kids'});
+    await hiddenSeriesProviders.last.ensureInitialized();
+    expect(hiddenSeriesProviders.last.profileId, kids.id);
+    expect(hiddenSeriesProviders.last.hiddenSeriesKeys, {'srv:kids-show'});
     expect(profileNavigationRegistry.navigator, isNot(same(ownerNavigator)));
     expect(SystemShelfService().debugActiveOwner, kids.id);
     expect(discoverProviders.last.profileId, kids.id);
@@ -534,6 +550,7 @@ class _ProfileProbeShell extends StatefulWidget {
     required this.discoverProviders,
     required this.companionProviders,
     required this.hiddenProviders,
+    required this.hiddenSeriesProviders,
     required this.disposedActiveIds,
     required this.trackerProviders,
   });
@@ -541,6 +558,7 @@ class _ProfileProbeShell extends StatefulWidget {
   final List<CompanionRemoteProvider> companionProviders;
   final List<DiscoverProvider> discoverProviders;
   final List<HiddenLibrariesProvider> hiddenProviders;
+  final List<HiddenRecommendationSeriesProvider> hiddenSeriesProviders;
   final List<TrackersProvider> trackerProviders;
   final List<String> disposedActiveIds;
 
@@ -552,6 +570,7 @@ class _ProfileProbeShellState extends State<_ProfileProbeShell> {
   CompanionRemoteProvider? _companionProvider;
   DiscoverProvider? _discoverProvider;
   HiddenLibrariesProvider? _hiddenProvider;
+  HiddenRecommendationSeriesProvider? _hiddenSeriesProvider;
   TrackersProvider? _trackersProvider;
   String _activeId = 'none';
 
@@ -561,6 +580,7 @@ class _ProfileProbeShellState extends State<_ProfileProbeShell> {
     _companionProvider = context.read<CompanionRemoteProvider>();
     _discoverProvider = context.read<DiscoverProvider>();
     _hiddenProvider = context.read<HiddenLibrariesProvider>();
+    _hiddenSeriesProvider = context.read<HiddenRecommendationSeriesProvider>();
     _trackersProvider = context.read<TrackersProvider>();
     _activeId = context.read<ActiveProfileProvider>().activeId ?? 'none';
     if (widget.discoverProviders.isEmpty || !identical(widget.discoverProviders.last, _discoverProvider)) {
@@ -568,6 +588,9 @@ class _ProfileProbeShellState extends State<_ProfileProbeShell> {
     }
     if (widget.hiddenProviders.isEmpty || !identical(widget.hiddenProviders.last, _hiddenProvider)) {
       widget.hiddenProviders.add(_hiddenProvider!);
+    }
+    if (widget.hiddenSeriesProviders.isEmpty || !identical(widget.hiddenSeriesProviders.last, _hiddenSeriesProvider)) {
+      widget.hiddenSeriesProviders.add(_hiddenSeriesProvider!);
     }
     if (widget.trackerProviders.isEmpty || !identical(widget.trackerProviders.last, _trackersProvider)) {
       widget.trackerProviders.add(_trackersProvider!);

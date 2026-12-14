@@ -34,6 +34,7 @@ import 'package:plezy/profiles/profile.dart';
 import 'package:plezy/profiles/active_profile_provider.dart';
 import 'package:plezy/providers/download_provider.dart';
 import 'package:plezy/providers/catalog_sources_provider.dart';
+import 'package:plezy/providers/hidden_recommendation_series_provider.dart';
 import 'package:plezy/providers/multi_server_provider.dart';
 import 'package:plezy/providers/offline_mode_provider.dart';
 import 'package:plezy/providers/playback_state_provider.dart';
@@ -1868,6 +1869,172 @@ void main() {
       expect(simkl.mutations.map((m) => m.add), [false]);
       expect(trakt.mutations, isEmpty);
       expect(find.text(t.explore.removedFromWatchlist), findsOneWidget);
+    });
+  });
+
+  group('hide from recommendations', () {
+    Future<({GlobalKey<MediaContextMenuState> menuKey, HiddenRecommendationSeriesProvider hiddenSeries})> pumpMenu(
+      WidgetTester tester,
+      MediaItem item, {
+      bool isOffline = false,
+    }) async {
+      resetSharedPreferencesForTest();
+      LocaleSettings.setLocaleSync(AppLocale.en);
+      TvDetectionService.debugSetAppleTVOverride(true);
+      addTearDown(() => TvDetectionService.debugSetAppleTVOverride(null));
+
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      final client = JellyfinClient.forTesting(
+        connection: testJellyfinConnection(isAdministrator: false),
+        httpClient: MockClient((_) async => _canDeleteResponse(item.id, false)),
+      );
+      final manager = MultiServerManager()..debugRegisterJellyfinClientForTesting(client, online: !isOffline);
+      final multiServerProvider = testMultiServerProvider(manager);
+      final offlineMode = OfflineModeProvider(manager);
+      final hiddenSeries = HiddenRecommendationSeriesProvider(profileId: 'local-owner');
+      await hiddenSeries.ensureInitialized();
+      final stack = await ProfileStack.create(db: db, withStorage: false);
+      addTearDown(() async {
+        await stack.dispose();
+        hiddenSeries.dispose();
+        offlineMode.dispose();
+        multiServerProvider.dispose();
+        manager.dispose();
+        await db.close();
+      });
+
+      final menuKey = GlobalKey<MediaContextMenuState>();
+      await tester.pumpWidget(
+        TranslationProvider(
+          child: MultiProvider(
+            providers: [
+              ChangeNotifierProvider<MultiServerProvider>.value(value: multiServerProvider),
+              ChangeNotifierProvider<ActiveProfileProvider>.value(value: stack.active),
+              ChangeNotifierProvider<OfflineModeProvider>.value(value: offlineMode),
+              ChangeNotifierProvider<HiddenRecommendationSeriesProvider>.value(value: hiddenSeries),
+            ],
+            child: MaterialApp(
+              theme: monoTheme(MonoPalette.dark),
+              home: Scaffold(
+                body: Center(
+                  child: MediaContextMenu(
+                    key: menuKey,
+                    item: item,
+                    isOffline: isOffline,
+                    child: const SizedBox(width: 120, height: 80, child: Text('series target')),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      return (menuKey: menuKey, hiddenSeries: hiddenSeries);
+    }
+
+    testWidgets('show toggles hide and show labels, updates provider, and shows snackbar', (tester) async {
+      final show = testMediaItem(
+        id: 'show-1',
+        backend: MediaBackend.jellyfin,
+        kind: MediaKind.show,
+        title: 'Dark',
+        serverId: 'srv-1',
+      );
+      final harness = await pumpMenu(tester, show);
+
+      harness.menuKey.currentState!.showContextMenu(tester.element(find.text('series target')));
+      await tester.pumpAndSettle();
+
+      expect(find.text(t.mediaMenu.hideFromRecommendations), findsOneWidget);
+      await tester.tap(find.text(t.mediaMenu.hideFromRecommendations));
+      await tester.pumpAndSettle();
+
+      expect(harness.hiddenSeries.isSeriesHidden('srv-1:show-1'), isTrue);
+      expect(find.text(t.mediaMenu.hiddenFromRecommendations(title: 'Dark')), findsOneWidget);
+      ScaffoldMessenger.of(tester.element(find.text('series target'))).clearSnackBars();
+      await tester.pumpAndSettle();
+
+      harness.menuKey.currentState!.showContextMenu(tester.element(find.text('series target')));
+      await tester.pumpAndSettle();
+
+      expect(find.text(t.mediaMenu.showInRecommendations), findsOneWidget);
+      await tester.tap(find.text(t.mediaMenu.showInRecommendations));
+      await tester.pumpAndSettle();
+
+      expect(harness.hiddenSeries.isSeriesHidden('srv-1:show-1'), isFalse);
+      expect(find.text(t.mediaMenu.shownInRecommendations(title: 'Dark')), findsOneWidget);
+    });
+
+    testWidgets('episode and season act on parent series with series-specific wording', (tester) async {
+      final episode = testMediaItem(
+        id: 'ep-1',
+        backend: MediaBackend.jellyfin,
+        kind: MediaKind.episode,
+        title: 'Secrets',
+        parentId: 'season-1',
+        grandparentId: 'show-42',
+        grandparentTitle: 'Dark',
+        serverId: 'srv-1',
+      );
+      final harness = await pumpMenu(tester, episode);
+
+      harness.menuKey.currentState!.showContextMenu(tester.element(find.text('series target')));
+      await tester.pumpAndSettle();
+
+      expect(find.text(t.mediaMenu.hideSeriesFromRecommendations), findsOneWidget);
+      await tester.tap(find.text(t.mediaMenu.hideSeriesFromRecommendations));
+      await tester.pumpAndSettle();
+
+      expect(harness.hiddenSeries.isSeriesHidden('srv-1:show-42'), isTrue);
+      expect(find.text(t.mediaMenu.hiddenFromRecommendations(title: 'Dark')), findsOneWidget);
+
+      final season = testMediaItem(
+        id: 'season-1',
+        backend: MediaBackend.jellyfin,
+        kind: MediaKind.season,
+        title: 'Season 1',
+        parentId: 'show-42',
+        grandparentId: 'show-42',
+        grandparentTitle: 'Dark',
+        serverId: 'srv-1',
+      );
+      final seasonHarness = await pumpMenu(tester, season);
+      await seasonHarness.hiddenSeries.hideSeries('srv-1:show-42');
+
+      seasonHarness.menuKey.currentState!.showContextMenu(tester.element(find.text('series target')));
+      await tester.pumpAndSettle();
+      expect(find.text(t.mediaMenu.showSeriesInRecommendations), findsOneWidget);
+    });
+
+    testWidgets('is omitted for movies and offline items', (tester) async {
+      final movie = testMediaItem(
+        id: 'movie-1',
+        backend: MediaBackend.jellyfin,
+        kind: MediaKind.movie,
+        title: 'Movie',
+        serverId: 'srv-1',
+      );
+      final movieHarness = await pumpMenu(tester, movie);
+
+      movieHarness.menuKey.currentState!.showContextMenu(tester.element(find.text('series target')));
+      await tester.pumpAndSettle();
+      expect(find.text(t.mediaMenu.hideFromRecommendations), findsNothing);
+      expect(find.text(t.mediaMenu.hideSeriesFromRecommendations), findsNothing);
+      Navigator.of(movieHarness.menuKey.currentContext!).pop();
+      await tester.pumpAndSettle();
+
+      final offlineShow = testMediaItem(
+        id: 'show-1',
+        backend: MediaBackend.jellyfin,
+        kind: MediaKind.show,
+        title: 'Dark',
+        serverId: 'srv-1',
+      );
+      final offlineHarness = await pumpMenu(tester, offlineShow, isOffline: true);
+      offlineHarness.menuKey.currentState!.showContextMenu(tester.element(find.text('series target')));
+      await tester.pumpAndSettle();
+      expect(find.text(t.mediaMenu.hideFromRecommendations), findsNothing);
+      expect(find.text(t.mediaMenu.hideSeriesFromRecommendations), findsNothing);
     });
   });
 }

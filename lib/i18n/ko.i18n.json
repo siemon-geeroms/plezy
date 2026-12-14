@@ -760,7 +760,13 @@
     "mediaDeletionDisabledOnServer": "",
     "rate": "평가",
     "playFromBeginning": "처음부터 재생",
-    "playVersion": "버전 재생..."
+    "playVersion": "버전 재생...",
+    "hideFromRecommendations": "",
+    "showInRecommendations": "",
+    "hideSeriesFromRecommendations": "",
+    "showSeriesInRecommendations": "",
+    "hiddenFromRecommendations": "",
+    "shownInRecommendations": ""
   },
   "rateSheet": {
     "title": "평가",

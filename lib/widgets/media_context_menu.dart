@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 
 import '../exceptions/media_server_exceptions.dart';
 import '../providers/watch_state_store.dart';
+import '../media/catalog_item_ref.dart';
 import '../media/media_backend.dart';
 import '../media/media_item.dart';
 import '../media/media_item_labels.dart';
@@ -30,6 +31,7 @@ import '../utils/download_utils.dart';
 import '../utils/focus_utils.dart';
 import '../utils/global_key_utils.dart';
 import '../providers/download_provider.dart';
+import '../providers/hidden_recommendation_series_provider.dart';
 import '../providers/multi_server_provider.dart';
 import '../providers/offline_mode_provider.dart';
 import '../providers/catalog_sources_provider.dart';
@@ -91,6 +93,9 @@ class _MenuContext {
   final bool showWatchlistEntry;
   final bool watchlistRemoveOffered;
   final bool canDeleteFromServer;
+  final HiddenRecommendationSeriesProvider? hiddenRecommendationSeries;
+  final String? canonicalSeriesKey;
+  final bool isHiddenFromRecommendations;
 
   /// A downloads folder (see [MediaContextMenu.isOffline]).
   final bool isDownloadsFolder;
@@ -108,6 +113,9 @@ class _MenuContext {
     required this.showWatchlistEntry,
     required this.watchlistRemoveOffered,
     required this.canDeleteFromServer,
+    this.hiddenRecommendationSeries,
+    this.canonicalSeriesKey,
+    this.isHiddenFromRecommendations = false,
   }) : isDownloadsFolder = false;
 
   /// A downloads folder's entries act on local downloads, so none of the
@@ -124,6 +132,9 @@ class _MenuContext {
       showWatchlistEntry = false,
       watchlistRemoveOffered = false,
       canDeleteFromServer = false,
+      hiddenRecommendationSeries = null,
+      canonicalSeriesKey = null,
+      isHiddenFromRecommendations = false,
       isDownloadsFolder = true;
 
   bool get isPlaylist => playlist != null;
@@ -542,6 +553,19 @@ class MediaContextMenuState extends State<MediaContextMenu> {
       }
     }
 
+    final hiddenSeries = Provider.of<HiddenRecommendationSeriesProvider?>(context, listen: false);
+    String? canonicalSeriesKey;
+    var isHiddenFromRecommendations = false;
+    if (hiddenSeries != null &&
+        !widget.isOffline &&
+        mediaItem != null &&
+        !mediaItem.isCatalogItem &&
+        mediaItem.serverId != null) {
+      await hiddenSeries.ensureInitialized();
+      canonicalSeriesKey = mediaItem.canonicalSeriesGlobalKey();
+      isHiddenFromRecommendations = canonicalSeriesKey != null && hiddenSeries.isSeriesHidden(canonicalSeriesKey);
+    }
+
     // Deletion is the one gate that asks the server per menu open; see
     // [isMediaDeletionAllowed]. Only kinds that can actually be deleted pay
     // for the round trip, and on Plex only accounts that may delete at all:
@@ -577,6 +601,9 @@ class MediaContextMenuState extends State<MediaContextMenu> {
       showWatchlistEntry: showWatchlistEntry,
       watchlistRemoveOffered: watchlistRemoveOffered,
       canDeleteFromServer: canDeleteFromServer,
+      hiddenRecommendationSeries: hiddenSeries,
+      canonicalSeriesKey: canonicalSeriesKey,
+      isHiddenFromRecommendations: isHiddenFromRecommendations,
     );
   }
 
@@ -656,6 +683,18 @@ class MediaContextMenuState extends State<MediaContextMenu> {
         ),
       if (widget.isInContinueWatching && isVideoKind)
         _MenuAction(value: 'details', icon: Symbols.info_rounded, label: t.mediaMenu.viewDetails),
+      if (menu.hiddenRecommendationSeries != null && menu.canonicalSeriesKey != null)
+        _MenuAction(
+          value: 'toggle_hide_from_recommendations',
+          icon: menu.isHiddenFromRecommendations ? Symbols.visibility_rounded : Symbols.visibility_off_rounded,
+          label: mediaKind == MediaKind.show
+              ? (menu.isHiddenFromRecommendations
+                    ? t.mediaMenu.showInRecommendations
+                    : t.mediaMenu.hideFromRecommendations)
+              : (menu.isHiddenFromRecommendations
+                    ? t.mediaMenu.showSeriesInRecommendations
+                    : t.mediaMenu.hideSeriesFromRecommendations),
+        ),
       if (isVideoKind) _MenuAction(value: 'rate', icon: Symbols.star_rounded, label: t.mediaMenu.rate),
       // Edit Metadata — admin-only and backend-capability gated.
       if (menu.canEditMetadata)
@@ -911,6 +950,9 @@ class MediaContextMenuState extends State<MediaContextMenu> {
         outcome.didNavigate = true;
         if (context.mounted) await navigateToMediaItemDetails(context, mediaItem, onRefresh: _notifyRefresh);
         break;
+      case 'toggle_hide_from_recommendations':
+        await _handleToggleHideFromRecommendations(context, menu);
+        break;
       case 'rate':
         if (context.mounted) await _handleRate(context, mediaItem);
         break;
@@ -1038,6 +1080,30 @@ class MediaContextMenuState extends State<MediaContextMenu> {
         } else {
           _notifyRefresh(item);
         }
+      }
+    } catch (e) {
+      if (context.mounted) {
+        showErrorSnackBar(context, t.messages.errorLoading(error: localizedErrorReason(e)));
+      }
+    }
+  }
+
+  Future<void> _handleToggleHideFromRecommendations(BuildContext context, _MenuContext menu) async {
+    final hiddenSeries = menu.hiddenRecommendationSeries;
+    final seriesKey = menu.canonicalSeriesKey;
+    final item = menu.mediaItem;
+    if (hiddenSeries == null || seriesKey == null || item == null) return;
+    try {
+      final nextHidden = !menu.isHiddenFromRecommendations;
+      await (nextHidden ? hiddenSeries.hideSeries(seriesKey) : hiddenSeries.unhideSeries(seriesKey));
+      final title = item.seriesDisplayTitle;
+      if (context.mounted) {
+        showSuccessSnackBar(
+          context,
+          nextHidden
+              ? t.mediaMenu.hiddenFromRecommendations(title: title)
+              : t.mediaMenu.shownInRecommendations(title: title),
+        );
       }
     } catch (e) {
       if (context.mounted) {

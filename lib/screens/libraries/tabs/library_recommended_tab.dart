@@ -3,6 +3,7 @@ import '../../../media/ids.dart';
 
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
+import 'package:provider/provider.dart';
 
 import '../../../focus/hub_vertical_navigation.dart';
 import '../../../focus/locked_hub_controller.dart';
@@ -13,6 +14,7 @@ import '../../../media/media_server_client.dart';
 import '../../../mixins/deletion_aware.dart';
 import '../../../mixins/item_updatable.dart';
 import '../../../mixins/watch_state_aware.dart';
+import '../../../providers/hidden_recommendation_series_provider.dart';
 import '../../../services/settings_service.dart';
 import '../../../utils/deletion_notifier.dart';
 import '../../../utils/hub_icons.dart';
@@ -54,13 +56,31 @@ class _LibraryRecommendedTabState extends BaseLibraryTabState<MediaHub, LibraryR
   final _tvBrowseRailKey = GlobalKey<TvBrowseRailState>();
   final TvSpotlightController _spotlight = TvSpotlightController();
   HubFocusMemory _hubFocusMemory = HubFocusMemory();
+  List<MediaHub> _rawHubs = [];
+  HiddenRecommendationSeriesProvider? _hiddenRecommendationSeries;
+  Set<String> _lastSeenHiddenSeriesKeys = const {};
 
   void _setSpotlightItem(MediaItem item) => _spotlight.select(item);
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final nextHiddenSeries = Provider.of<HiddenRecommendationSeriesProvider?>(context, listen: false);
+    if (!identical(nextHiddenSeries, _hiddenRecommendationSeries)) {
+      _hiddenRecommendationSeries?.removeListener(_onHiddenRecommendationSeriesChanged);
+      _hiddenRecommendationSeries = nextHiddenSeries;
+      nextHiddenSeries?.addListener(_onHiddenRecommendationSeriesChanged);
+      if (nextHiddenSeries != null && nextHiddenSeries.isInitialized) {
+        _lastSeenHiddenSeriesKeys = Set.of(nextHiddenSeries.hiddenSeriesKeys);
+      }
+    }
+  }
 
   @override
   void didUpdateWidget(LibraryRecommendedTab oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.library.globalKey != widget.library.globalKey) {
+      _rawHubs = [];
       _hubKeysByIdentity.clear();
       _hubFocusMemory = HubFocusMemory();
     }
@@ -68,8 +88,29 @@ class _LibraryRecommendedTabState extends BaseLibraryTabState<MediaHub, LibraryR
 
   @override
   void dispose() {
+    _hiddenRecommendationSeries?.removeListener(_onHiddenRecommendationSeriesChanged);
     _spotlight.dispose();
     super.dispose();
+  }
+
+  List<MediaHub> _applyHiddenSeriesFilter(List<MediaHub> hubs) => filterHubsForHiddenRecommendationSeries(
+    hubs,
+    _hiddenRecommendationSeries?.hiddenSeriesKeys ?? const {},
+    fallbackServerId: widget.library.serverId,
+  );
+
+  void _onHiddenRecommendationSeriesChanged() {
+    final hiddenSeries = _hiddenRecommendationSeries;
+    if (!mounted || hiddenSeries == null) return;
+    final currentKeys = hiddenSeries.hiddenSeriesKeys;
+    if (currentKeys.length == _lastSeenHiddenSeriesKeys.length && currentKeys.containsAll(_lastSeenHiddenSeriesKeys)) {
+      return;
+    }
+    _lastSeenHiddenSeriesKeys = Set.of(currentKeys);
+    if (isLoading || _rawHubs.isEmpty) return;
+    setState(() {
+      items = _applyHiddenSeriesFilter(_rawHubs);
+    });
   }
 
   @override
@@ -95,14 +136,19 @@ class _LibraryRecommendedTabState extends BaseLibraryTabState<MediaHub, LibraryR
   void updateItemInLists(String sourceGlobalKey, MediaItem updatedItem) {
     // Update the item in any hub that contains it. MediaHub items are
     // immutable lists; rebuild the affected hub in-place.
-    for (var i = 0; i < items.length; i++) {
-      final hub = items[i];
+    var rawChanged = false;
+    for (var i = 0; i < _rawHubs.length; i++) {
+      final hub = _rawHubs[i];
       final itemIndex = hub.items.indexWhere((item) => item.globalKey == sourceGlobalKey);
       if (itemIndex != -1) {
         final newItems = List<MediaItem>.from(hub.items);
         newItems[itemIndex] = updatedItem;
-        items[i] = hub.copyWith(items: newItems);
+        _rawHubs[i] = hub.copyWith(items: newItems);
+        rawChanged = true;
       }
+    }
+    if (rawChanged) {
+      items = _applyHiddenSeriesFilter(_rawHubs);
     }
   }
 
@@ -157,15 +203,16 @@ class _LibraryRecommendedTabState extends BaseLibraryTabState<MediaHub, LibraryR
     required bool Function(MediaItem) itemMatches,
   }) {
     setState(() {
-      for (var i = 0; i < items.length; i++) {
-        final hub = items[i];
+      for (var i = 0; i < _rawHubs.length; i++) {
+        final hub = _rawHubs[i];
         if (!hubMatches(hub)) continue;
         final newItems = hub.items.where((item) => !itemMatches(item)).toList();
         if (newItems.length != hub.items.length) {
-          items[i] = hub.copyWith(items: newItems, size: newItems.length);
+          _rawHubs[i] = hub.copyWith(items: newItems, size: newItems.length);
         }
       }
-      items.removeWhere((hub) => hub.items.isEmpty);
+      _rawHubs.removeWhere((hub) => hub.items.isEmpty);
+      items = _applyHiddenSeriesFilter(_rawHubs);
     });
   }
 
@@ -188,6 +235,19 @@ class _LibraryRecommendedTabState extends BaseLibraryTabState<MediaHub, LibraryR
   Future<void> loadItems() => runLoadTransaction(_loadRecommendedHubs);
 
   Future<List<MediaHub>> _loadRecommendedHubs() async {
+    final loadGeneration = libraryLoadGeneration;
+    final libraryKey = widget.library.globalKey;
+    // Yield so didChangeDependencies binds _hiddenRecommendationSeries when
+    // initState starts the initial load before dependencies finish wiring.
+    await null;
+    if (!mounted || !isCurrentLibraryLoad(loadGeneration, libraryKey)) return const [];
+
+    final hiddenSeries =
+        _hiddenRecommendationSeries ?? Provider.of<HiddenRecommendationSeriesProvider?>(context, listen: false);
+    await hiddenSeries?.ensureInitialized();
+    if (!mounted || !isCurrentLibraryLoad(loadGeneration, libraryKey)) return const [];
+    _lastSeenHiddenSeriesKeys = Set.of(hiddenSeries?.hiddenSeriesKeys ?? const {});
+
     // Backend-aware fetch: Plex hits /hubs/sections, Jellyfin synthesises
     // Continue Watching + Next Up + Recently Added.
     final client = context.tryGetMediaClientForServer(serverIdOrNull(widget.library.serverId));
@@ -210,7 +270,13 @@ class _LibraryRecommendedTabState extends BaseLibraryTabState<MediaHub, LibraryR
       hubs.insert(0, cwHub);
     }
 
-    return hubs;
+    if (!isCurrentLibraryLoad(loadGeneration, libraryKey)) return const [];
+    _rawHubs = hubs;
+    return filterHubsForHiddenRecommendationSeries(
+      hubs,
+      hiddenSeries?.hiddenSeriesKeys ?? const {},
+      fallbackServerId: widget.library.serverId,
+    );
   }
 
   List<GlobalKey<HubSectionState>> _keysForHubs(List<MediaHub> hubs) {

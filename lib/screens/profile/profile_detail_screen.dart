@@ -178,6 +178,7 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> with Controll
       );
       await scope.cleanup.removeProfileConnection(profileId: _profile.id, connection: conn);
       await scope.hiddenLibraries?.refresh();
+      await scope.hiddenRecommendationSeries?.refresh();
       // Deliberately not `resumeFreshSystemShelf`: a rebind failure on the
       // success path must reach the helper's catch so the recovery attempt —
       // and the rethrow — still run.

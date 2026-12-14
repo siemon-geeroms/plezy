@@ -22,6 +22,7 @@ import '../utils/watch_state_notifier.dart';
 import '../utils/library_content_notifier.dart';
 import '../utils/refresh_pacer.dart';
 import 'hidden_libraries_provider.dart';
+import 'hidden_recommendation_series_provider.dart';
 import 'libraries_provider.dart';
 import 'multi_server_provider.dart';
 import 'watch_state_store.dart';
@@ -91,6 +92,7 @@ class DiscoverProvider extends ChangeNotifier with DisposableChangeNotifierMixin
     this._libraries, {
     required this.profileId,
     required this.isProfileBinding,
+    HiddenRecommendationSeriesProvider? hiddenRecommendationSeries,
     WatchStateStore? watchStateStore,
     DateTime Function()? now,
     bool Function()? isRefreshBlocked,
@@ -101,7 +103,8 @@ class DiscoverProvider extends ChangeNotifier with DisposableChangeNotifierMixin
     Future<void> Function(String profileId, List<MediaServerClient> clients)? syncServerSources,
     // A private field cannot be a named initializing formal callers can pass.
     // ignore: prefer_initializing_formals
-  }) : _watchStateStore = watchStateStore,
+  }) : _hiddenRecommendationSeries = hiddenRecommendationSeries,
+       _watchStateStore = watchStateStore,
        _now = now ?? DateTime.now,
        _isRefreshBlocked = isRefreshBlocked ?? _neverBlocked,
        _syncSystemShelfOverride = syncSystemShelf,
@@ -119,6 +122,7 @@ class DiscoverProvider extends ChangeNotifier with DisposableChangeNotifierMixin
     // profile switch can't leave a stale listener on the app-global provider.
     _multiServer.addOnlineServersListener(syncToOnlineServers);
     _hiddenLibraries.addListener(_onHiddenLibrariesChanged);
+    _hiddenRecommendationSeries?.addListener(_onHiddenRecommendationSeriesChanged);
     _lastSeenLibraryOrderKeys = _libraryOrderKeys();
     _libraries.addListener(_onLibrariesChanged);
     _watchStateSubscription = subscribeToHierarchicalEvents<WatchStateEvent>(
@@ -143,6 +147,7 @@ class DiscoverProvider extends ChangeNotifier with DisposableChangeNotifierMixin
 
   final MultiServerProvider _multiServer;
   final HiddenLibrariesProvider _hiddenLibraries;
+  final HiddenRecommendationSeriesProvider? _hiddenRecommendationSeries;
   final LibrariesProvider _libraries;
 
   /// Injectable clock for the [staleAfter] check; tests advance it instead of
@@ -231,6 +236,7 @@ class DiscoverProvider extends ChangeNotifier with DisposableChangeNotifierMixin
   /// [continueWatchingCopiesOf]; a key with no row on screen is harmless.
   Map<String, List<MediaItem>> _continueWatchingCopies = const {};
 
+  List<MediaHub> _rawHubs = [];
   List<MediaHub> _hubs = [];
   bool _hasMoreContinueWatching = false;
   DiscoverLoadState _onDeckState = DiscoverLoadState.initial;
@@ -244,6 +250,7 @@ class DiscoverProvider extends ChangeNotifier with DisposableChangeNotifierMixin
   bool _continueWatchingRefreshQueued = false;
 
   Set<String> _lastSeenHiddenKeys = {};
+  Set<String> _lastSeenHiddenSeriesKeys = {};
   List<String> _lastSeenLibraryOrderKeys = const [];
 
   /// Online servers whose Continue Watching legs succeeded without a failure
@@ -391,7 +398,7 @@ class DiscoverProvider extends ChangeNotifier with DisposableChangeNotifierMixin
     final failedServerIds = <String>{};
     final cancelledServerIds = <String>{};
     final previousOnDeck = _onDeck;
-    final previousHubs = _hubs;
+    final previousRawHubs = _rawHubs;
     final previousHasMoreContinueWatching = _hasMoreContinueWatching;
     final previousLoadedOnDeckServerIds = _loadedOnDeckServerIds;
     final previousContinueWatchingCopies = _continueWatchingCopies;
@@ -443,6 +450,10 @@ class DiscoverProvider extends ChangeNotifier with DisposableChangeNotifierMixin
       await _hiddenLibraries.ensureInitialized();
       if (isDisposed) return;
       _lastSeenHiddenKeys = Set.of(_hiddenLibraries.hiddenLibraryKeys);
+
+      await _hiddenRecommendationSeries?.ensureInitialized();
+      if (isDisposed) return;
+      _lastSeenHiddenSeriesKeys = Set.of(_hiddenRecommendationSeries?.hiddenSeriesKeys ?? const {});
 
       final settings = await SettingsService.getInstance();
       if (isDisposed) return;
@@ -520,7 +531,7 @@ class DiscoverProvider extends ChangeNotifier with DisposableChangeNotifierMixin
       cancelledServerIds.addAll(fetchedHubs.cancelledServerIds);
       if (isDisposed) return;
 
-      if (fetchedHubs.succeededServerIds.isEmpty && _hubs.isNotEmpty) {
+      if (fetchedHubs.succeededServerIds.isEmpty && _rawHubs.isNotEmpty) {
         appLogger.w('DiscoverProvider: hub pass failed on all servers; keeping previous hubs');
         _hubsState = DiscoverLoadState.loaded;
         _loadedHubServerIds = _authoritativeSucceededServerIds(
@@ -542,7 +553,7 @@ class DiscoverProvider extends ChangeNotifier with DisposableChangeNotifierMixin
       sortMediaHubsByLibraryOrder(filteredHubs, _libraries.libraries);
 
       appLogger.d('DiscoverProvider: ${_onDeck.length} on-deck items, ${filteredHubs.length} hubs');
-      _replaceHubs(filteredHubs);
+      _replaceRawHubs(filteredHubs);
       ++expectedCommitRevision;
       _hubsState = DiscoverLoadState.loaded;
       _loadedHubServerIds = _authoritativeSucceededServerIds(
@@ -560,7 +571,7 @@ class DiscoverProvider extends ChangeNotifier with DisposableChangeNotifierMixin
       if (isDisposed) return;
       outcome = isProfileBinding() ? DiscoverRefreshOutcome.cancelled : DiscoverRefreshOutcome.failed;
       appLogger.e('Failed to load discover content', error: e);
-      final hadPriorContent = previousOnDeck.isNotEmpty || previousHubs.isNotEmpty;
+      final hadPriorContent = previousOnDeck.isNotEmpty || previousRawHubs.isNotEmpty;
       if (!hadPriorContent) {
         _errorMessage = e.toString();
         _onDeckState = DiscoverLoadState.error;
@@ -576,7 +587,7 @@ class DiscoverProvider extends ChangeNotifier with DisposableChangeNotifierMixin
         );
         _continueWatchingCopies = previousContinueWatchingCopies;
         _keepContinueWatchingCopies((item) => _isInVisibleLibrary(item, _hiddenLibraries.hiddenLibraryKeys));
-        _replaceHubs(_hubsWithoutHiddenLibraries(previousHubs, _hiddenLibraries.hiddenLibraryKeys));
+        _replaceRawHubs(_hubsWithoutHiddenLibraries(previousRawHubs, _hiddenLibraries.hiddenLibraryKeys));
         _loadedOnDeckServerIds = Set<String>.of(previousLoadedOnDeckServerIds);
         _loadedHubServerIds = Set<String>.of(previousLoadedHubServerIds);
         _onDeckState = previousOnDeckState;
@@ -633,6 +644,10 @@ class DiscoverProvider extends ChangeNotifier with DisposableChangeNotifierMixin
       await _hiddenLibraries.ensureInitialized();
       if (isDisposed) return;
 
+      await _hiddenRecommendationSeries?.ensureInitialized();
+      if (isDisposed) return;
+      _lastSeenHiddenSeriesKeys = Set.of(_hiddenRecommendationSeries?.hiddenSeriesKeys ?? const {});
+
       final settings = await SettingsService.getInstance();
       if (isDisposed) return;
       final useGlobalHubs = settings.read(SettingsService.useGlobalHubs);
@@ -688,11 +703,11 @@ class DiscoverProvider extends ChangeNotifier with DisposableChangeNotifierMixin
       if (freshHubs != null) {
         final succeededHubIds = freshHubs.succeededServerIds;
         final mergedHubs = [
-          ..._hubs.where((hub) => hub.serverId == null || !succeededHubIds.contains(hub.serverId)),
+          ..._rawHubs.where((hub) => hub.serverId == null || !succeededHubIds.contains(hub.serverId)),
           ..._filterDiscoverHubs(freshHubs.hubs),
         ];
         sortMediaHubsByLibraryOrder(mergedHubs, _libraries.libraries);
-        _replaceHubs(mergedHubs);
+        _replaceRawHubs(mergedHubs);
         _loadedHubServerIds = {..._loadedHubServerIds, ...succeededHubIds}
           ..removeAll(freshHubs.failedServerIds)
           ..removeAll(freshHubs.cancelledServerIds);
@@ -794,9 +809,9 @@ class DiscoverProvider extends ChangeNotifier with DisposableChangeNotifierMixin
     if (hiddenLibraryKeys.isNotEmpty) {
       _keepContinueWatchingCopies((item) => _isInVisibleLibrary(item, hiddenLibraryKeys));
     }
-    final filteredHubs = _hubsWithoutHiddenLibraries(_hubs, hiddenLibraryKeys);
-    if (!listEquals(filteredHubs, _hubs)) {
-      _replaceHubs(filteredHubs);
+    final filteredHubs = _hubsWithoutHiddenLibraries(_rawHubs, hiddenLibraryKeys);
+    if (!listEquals(filteredHubs, _rawHubs)) {
+      _replaceRawHubs(filteredHubs);
     }
   }
 
@@ -897,7 +912,7 @@ class DiscoverProvider extends ChangeNotifier with DisposableChangeNotifierMixin
 
     await Future.wait([
       if (_isInContinueWatching(globalKey)) refreshContinueWatching(),
-      if (_hubs.any((hub) => hub.items.any((item) => item.globalKey == globalKey)))
+      if (_rawHubs.any((hub) => hub.items.any((item) => item.globalKey == globalKey)))
         _refreshHubItem(ServerId(serverId), source.id, globalKey),
     ]);
   }
@@ -917,17 +932,17 @@ class DiscoverProvider extends ChangeNotifier with DisposableChangeNotifierMixin
   }
 
   void _replaceInHubs(String sourceGlobalKey, MediaItem updatedItem) {
-    List<MediaHub>? updatedHubs;
-    for (var i = 0; i < _hubs.length; i++) {
-      final hub = _hubs[i];
+    List<MediaHub>? updatedRawHubs;
+    for (var i = 0; i < _rawHubs.length; i++) {
+      final hub = _rawHubs[i];
       final itemIndex = hub.items.indexWhere((item) => item.globalKey == sourceGlobalKey);
       if (itemIndex != -1) {
         final newItems = List<MediaItem>.from(hub.items);
         newItems[itemIndex] = updatedItem;
-        (updatedHubs ??= List.of(_hubs))[i] = hub.copyWith(items: newItems);
+        (updatedRawHubs ??= List.of(_rawHubs))[i] = hub.copyWith(items: newItems);
       }
     }
-    if (updatedHubs != null) _replaceHubs(updatedHubs);
+    if (updatedRawHubs != null) _replaceRawHubs(updatedRawHubs);
   }
 
   void _applyOnDeck(List<MediaItem> fetched, {required Map<String, List<MediaItem>> copies}) {
@@ -976,8 +991,12 @@ class DiscoverProvider extends ChangeNotifier with DisposableChangeNotifierMixin
     ++_commitRevision;
   }
 
-  void _replaceHubs(List<MediaHub> hubs) {
-    _hubs = hubs;
+  List<MediaHub> _applyHiddenRecommendationSeries(List<MediaHub> hubs) =>
+      filterHubsForHiddenRecommendationSeries(hubs, _hiddenRecommendationSeries?.hiddenSeriesKeys ?? const {});
+
+  void _replaceRawHubs(List<MediaHub> rawHubs) {
+    _rawHubs = rawHubs;
+    _hubs = _applyHiddenRecommendationSeries(rawHubs);
     ++_commitRevision;
   }
 
@@ -1038,8 +1057,8 @@ class DiscoverProvider extends ChangeNotifier with DisposableChangeNotifierMixin
     unawaited(_syncSystemShelf(_onDeck));
   }
 
-  /// Everything on screen: the Continue Watching row plus every hub row.
-  Iterable<MediaItem> get _visibleItems => _onDeck.followedBy(_hubs.expand((hub) => hub.items));
+  /// Everything currently tracked for deletion matching: Continue Watching plus all raw hubs.
+  Iterable<MediaItem> get _visibleItems => _onDeck.followedBy(_rawHubs.expand((hub) => hub.items));
 
   /// Deletions can affect any visible list, so the filter covers on-deck and
   /// hub items plus their parents (a deleted season/show takes its visible
@@ -1068,16 +1087,16 @@ class DiscoverProvider extends ChangeNotifier with DisposableChangeNotifierMixin
       _replaceOnDeck(remainingOnDeck, hasMore: _hasMoreContinueWatching);
       changed = true;
     }
-    List<MediaHub>? updatedHubs;
-    for (var i = 0; i < _hubs.length; i++) {
-      final hub = _hubs[i];
+    List<MediaHub>? updatedRawHubs;
+    for (var i = 0; i < _rawHubs.length; i++) {
+      final hub = _rawHubs[i];
       final newItems = hub.items.where((item) => !affected(item)).toList();
       if (newItems.length != hub.items.length) {
-        (updatedHubs ??= List.of(_hubs))[i] = hub.copyWith(items: newItems);
+        (updatedRawHubs ??= List.of(_rawHubs))[i] = hub.copyWith(items: newItems);
       }
     }
-    if (updatedHubs != null) {
-      _replaceHubs(updatedHubs);
+    if (updatedRawHubs != null) {
+      _replaceRawHubs(updatedRawHubs);
       changed = true;
     }
     if (changed) safeNotifyListeners();
@@ -1095,15 +1114,28 @@ class DiscoverProvider extends ChangeNotifier with DisposableChangeNotifierMixin
     unawaited(load());
   }
 
+  void _onHiddenRecommendationSeriesChanged() {
+    final hiddenSeries = _hiddenRecommendationSeries;
+    if (hiddenSeries == null) return;
+    final currentKeys = hiddenSeries.hiddenSeriesKeys;
+    if (currentKeys.length == _lastSeenHiddenSeriesKeys.length && currentKeys.containsAll(_lastSeenHiddenSeriesKeys)) {
+      return;
+    }
+    _lastSeenHiddenSeriesKeys = Set.of(currentKeys);
+    if (_rawHubs.isEmpty) return;
+    _replaceRawHubs(_rawHubs);
+    safeNotifyListeners();
+  }
+
   void _onLibrariesChanged() {
     final currentKeys = _libraryOrderKeys();
     if (listEquals(currentKeys, _lastSeenLibraryOrderKeys)) return;
     _lastSeenLibraryOrderKeys = currentKeys;
-    if (_hubs.isEmpty) return;
+    if (_rawHubs.isEmpty) return;
 
-    final sortedHubs = List<MediaHub>.from(_hubs);
+    final sortedHubs = List<MediaHub>.from(_rawHubs);
     if (!sortMediaHubsByLibraryOrder(sortedHubs, _libraries.libraries)) return;
-    _replaceHubs(sortedHubs);
+    _replaceRawHubs(sortedHubs);
     safeNotifyListeners();
   }
 
@@ -1203,6 +1235,7 @@ class DiscoverProvider extends ChangeNotifier with DisposableChangeNotifierMixin
   void dispose() {
     _multiServer.removeOnlineServersListener(syncToOnlineServers);
     _hiddenLibraries.removeListener(_onHiddenLibrariesChanged);
+    _hiddenRecommendationSeries?.removeListener(_onHiddenRecommendationSeriesChanged);
     _libraries.removeListener(_onLibrariesChanged);
     _watchStateSubscription?.cancel();
     _watchStateSubscription = null;

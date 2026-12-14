@@ -906,6 +906,53 @@ void main() {
       expect(prefs.getString('tvos_db_recovery_identity_v1'), originalIdentity);
       expect(prefs.getString('tvos_db_recovery_pending_v1'), originalPending);
     });
+
+    test('exports, re-scopes on import, and skips malformed hidden_recommendation_series', () async {
+      final prefs = await BaseSharedPreferencesService.sharedCache();
+      await prefs.setString('user_alice_hidden_recommendation_series', jsonEncode(['srv-1:show-1']));
+      await prefs.setString('user_bob_hidden_recommendation_series', jsonEncode(['srv-1:show-9']));
+
+      final export = SettingsExportService.buildExportMap(prefs, currentUserUuid: 'alice');
+      final exportedPrefs = export['prefs'] as Map<String, dynamic>;
+      expect(exportedPrefs['hidden_recommendation_series'], {
+        'type': 'string',
+        'value': jsonEncode(['srv-1:show-1']),
+      });
+      expect(jsonEncode(export), isNot(contains('srv-1:show-9')));
+
+      await prefs.clear();
+      final result = await SettingsExportService.applyImportMap(export, prefs, currentUserUuid: 'charlie');
+      expect(result.keysImported, 1);
+      expect(result.keysSkipped, 0);
+      expect(prefs.getString('user_charlie_hidden_recommendation_series'), jsonEncode(['srv-1:show-1']));
+
+      final malformed = await SettingsExportService.applyImportMap(
+        {
+          'formatVersion': SettingsExportService.formatVersion,
+          'prefs': {
+            'hidden_recommendation_series': {'type': 'string', 'value': '{"not":"a-list"}'},
+          },
+        },
+        prefs,
+        currentUserUuid: 'charlie',
+      );
+      expect(malformed.keysImported, 0);
+      expect(malformed.keysSkipped, 1);
+      expect(prefs.getString('user_charlie_hidden_recommendation_series'), jsonEncode(['srv-1:show-1']));
+
+      final nonStringElement = await SettingsExportService.applyImportMap(
+        {
+          'formatVersion': SettingsExportService.formatVersion,
+          'prefs': {
+            'hidden_recommendation_series': {'type': 'string', 'value': '[123]'},
+          },
+        },
+        prefs,
+        currentUserUuid: 'charlie',
+      );
+      expect(nonStringElement.keysImported, 0);
+      expect(nonStringElement.keysSkipped, 1);
+    });
   });
 
   group('file orchestration', () {

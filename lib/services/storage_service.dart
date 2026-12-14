@@ -19,6 +19,7 @@ class StorageService extends BaseSharedPreferencesService {
   static const String _keyLibraryOrder = 'library_order';
   static const String _keyCurrentUserUUID = 'current_user_uuid';
   static const String _keyHiddenLibraries = 'hidden_libraries';
+  static const String _keyHiddenRecommendationSeries = 'hidden_recommendation_series';
   static const String _keyServersList = 'servers_list';
   static const String _keyServerOrder = 'server_order';
   static const String _keyActiveProfileId = 'active_app_profile_id';
@@ -34,7 +35,12 @@ class StorageService extends BaseSharedPreferencesService {
   // Key groups for bulk clearing
   static const List<String> _credentialKeys = [_keyPlexToken, _keyClientId, _keyCurrentUserUUID];
 
-  static const List<String> _libraryPreferenceKeys = [_keyLibraryFilters, _keyLibraryOrder, _keyHiddenLibraries];
+  static const List<String> _libraryPreferenceKeys = [
+    _keyLibraryFilters,
+    _keyLibraryOrder,
+    _keyHiddenLibraries,
+    _keyHiddenRecommendationSeries,
+  ];
 
   StorageService._();
 
@@ -369,6 +375,23 @@ class StorageService extends BaseSharedPreferencesService {
     }
   }
 
+  // Hidden Recommendation Series (stored as JSON array of serverId:seriesId keys)
+  Future<void> saveHiddenRecommendationSeries(Set<String> seriesKeys) async {
+    await _setStringList('$_userPrefix$_keyHiddenRecommendationSeries', seriesKeys.toList());
+  }
+
+  Future<void> saveHiddenRecommendationSeriesForProfile(String profileId, Set<String> seriesKeys) async {
+    await _setStringList('${_userPrefixForProfileId(profileId)}$_keyHiddenRecommendationSeries', seriesKeys.toList());
+  }
+
+  Set<String> getHiddenRecommendationSeries() {
+    return _decodeStringSet(readNullableString('$_userPrefix$_keyHiddenRecommendationSeries'));
+  }
+
+  Set<String> getHiddenRecommendationSeriesForProfile(String profileId) {
+    return _decodeStringSet(readNullableString('${_userPrefixForProfileId(profileId)}$_keyHiddenRecommendationSeries'));
+  }
+
   // Clear library preferences (scoped to current user, plus the legacy
   // unscoped slots when a user scope is active).
   Future<void> clearLibraryPreferences() async {
@@ -407,6 +430,7 @@ class StorageService extends BaseSharedPreferencesService {
       _clearLibraryPreferencesForServerPrefix('', serverId),
       _filterServerEntriesFromAllStringListKeys(_keyLibraryOrder, serverId),
       _filterServerEntriesFromAllStringListKeys(_keyHiddenLibraries, serverId),
+      _filterServerEntriesFromAllStringListKeys(_keyHiddenRecommendationSeries, serverId),
       _clearServerSelectedLibraryKeysEverywhere(serverId),
       _clearServerPerLibraryKeysEverywhere(_prefixLibrarySort, serverId),
       _clearServerPerLibraryKeysEverywhere(_prefixLibraryFilters, serverId),
@@ -419,6 +443,7 @@ class StorageService extends BaseSharedPreferencesService {
     await Future.wait([
       _filterServerEntriesFromStringList('$prefix$_keyLibraryOrder', serverId),
       _filterServerEntriesFromStringList('$prefix$_keyHiddenLibraries', serverId),
+      _filterServerEntriesFromStringList('$prefix$_keyHiddenRecommendationSeries', serverId),
       _clearSelectedLibraryForServer('$prefix$_keySelectedLibraryKey', serverId),
       _clearKeysWithPrefixForServer('$prefix$_prefixLibrarySort', serverId),
       _clearKeysWithPrefixForServer('$prefix$_prefixLibraryFilters', serverId),

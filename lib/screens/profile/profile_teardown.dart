@@ -20,6 +20,7 @@ import '../../providers/companion_remote_provider.dart';
 import '../../providers/download_provider.dart';
 import '../../providers/discover_provider.dart';
 import '../../providers/hidden_libraries_provider.dart';
+import '../../providers/hidden_recommendation_series_provider.dart';
 import '../../providers/multi_server_provider.dart';
 import '../../providers/playback_state_provider.dart';
 import '../../services/api_cache.dart';
@@ -43,6 +44,7 @@ class SessionTeardownScope {
   final ConnectionRegistry connections;
   final MultiServerProvider multiServer;
   final HiddenLibrariesProvider? hiddenLibraries;
+  final HiddenRecommendationSeriesProvider? hiddenRecommendationSeries;
   final DiscoverProvider? discover;
   final DownloadProvider downloads;
   final AppDatabase database;
@@ -68,6 +70,7 @@ class SessionTeardownScope {
       connections = context.read<ConnectionRegistry>(),
       multiServer = context.read<MultiServerProvider>(),
       hiddenLibraries = context.read<HiddenLibrariesProvider?>(),
+      hiddenRecommendationSeries = context.read<HiddenRecommendationSeriesProvider?>(),
       discover = context.read<DiscoverProvider?>(),
       downloads = context.read<DownloadProvider>(),
       database = context.read<AppDatabase>(),
@@ -138,6 +141,7 @@ Future<bool> settleSessionAfterRemoval(
     }
   }
   await scope.hiddenLibraries?.refresh();
+  await scope.hiddenRecommendationSeries?.refresh();
   return false;
 }
 
@@ -394,6 +398,7 @@ Future<void> logoutAllProfiles(BuildContext context) async {
   // volatile and must not cross into the next sign-in.
   await ApiCache.clearRegisteredVolatile();
   await scope.hiddenLibraries?.refresh();
+  await scope.hiddenRecommendationSeries?.refresh();
   playbackState.clearShuffle();
 
   if (scope.navigator.mounted) {

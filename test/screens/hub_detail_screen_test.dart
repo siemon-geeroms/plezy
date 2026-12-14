@@ -15,6 +15,7 @@ import 'package:plezy/media/media_kind.dart';
 import 'package:plezy/media/media_server_client.dart';
 import 'package:plezy/media/media_sort.dart';
 import 'package:plezy/media/server_capabilities.dart';
+import 'package:plezy/providers/hidden_recommendation_series_provider.dart';
 import 'package:plezy/providers/multi_server_provider.dart';
 import 'package:plezy/screens/hub_detail_screen.dart';
 import 'package:plezy/services/multi_server_manager.dart';
@@ -543,6 +544,105 @@ void main() {
       expect(logOutput.levels, contains(Level.warning));
     });
   });
+
+  group('hidden recommendation series', () {
+    testWidgets('filters hidden series in recommendation hubs and updates live without refetching', (tester) async {
+      final hiddenSeries = HiddenRecommendationSeriesProvider();
+      addTearDown(hiddenSeries.dispose);
+      await hiddenSeries.hideSeries('server_1:show-1');
+
+      final hiddenEp = testMediaItem(
+        id: 'ep-1',
+        backend: MediaBackend.jellyfin,
+        kind: MediaKind.episode,
+        title: 'Hidden Ep',
+        grandparentId: 'show-1',
+        grandparentTitle: 'Hidden Show',
+        serverId: 'server_1',
+      );
+      final visibleEp = testMediaItem(
+        id: 'ep-2',
+        backend: MediaBackend.jellyfin,
+        kind: MediaKind.episode,
+        title: 'Visible Ep',
+        grandparentId: 'show-2',
+        grandparentTitle: 'Visible Show',
+        serverId: 'server_1',
+      );
+      final harness = await _createHarness([hiddenEp, visibleEp], backend: MediaBackend.jellyfin);
+
+      await tester.pumpWidget(
+        harness.wrap(
+          HubDetailScreen(
+            hub: MediaHub(
+              id: 'home.recent',
+              identifier: 'home.recent',
+              title: 'Recently Added',
+              type: 'mixed',
+              items: [hiddenEp, visibleEp],
+              size: 2,
+              more: true,
+              serverId: 'server_1',
+            ),
+          ),
+          hiddenSeries: hiddenSeries,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Hidden Show'), findsNothing);
+      expect(find.text('Visible Show'), findsOneWidget);
+      final requestsBeforeToggle = harness.client.requestedStarts.length;
+
+      await hiddenSeries.hideSeries('server_1:show-2');
+      await tester.pumpAndSettle();
+      expect(find.text('Visible Show'), findsNothing);
+      expect(find.text(t.hubDetail.noItemsFound), findsOneWidget);
+      expect(harness.client.requestedStarts.length, requestsBeforeToggle);
+
+      await hiddenSeries.unhideSeries('server_1:show-1');
+      await tester.pumpAndSettle();
+      expect(find.text('Hidden Show'), findsOneWidget);
+      expect(harness.client.requestedStarts.length, requestsBeforeToggle);
+    });
+
+    testWidgets('leaves Continue Watching and Next Up hubs untouched', (tester) async {
+      final hiddenSeries = HiddenRecommendationSeriesProvider();
+      addTearDown(hiddenSeries.dispose);
+      await hiddenSeries.hideSeries('server_1:show-1');
+
+      final hiddenEp = testMediaItem(
+        id: 'ep-1',
+        backend: MediaBackend.jellyfin,
+        kind: MediaKind.episode,
+        title: 'Resume Ep',
+        grandparentId: 'show-1',
+        grandparentTitle: 'Show One',
+        serverId: 'server_1',
+      );
+      final harness = await _createHarness([hiddenEp], backend: MediaBackend.jellyfin);
+
+      await tester.pumpWidget(
+        harness.wrap(
+          HubDetailScreen(
+            hub: MediaHub(
+              id: 'home.nextup',
+              identifier: 'home.nextup',
+              title: 'Next Up',
+              type: 'episode',
+              items: [hiddenEp],
+              size: 1,
+              serverId: 'server_1',
+            ),
+          ),
+          hiddenSeries: hiddenSeries,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Show One'), findsOneWidget);
+    });
+  });
 }
 
 MediaItem _item(int index, {required MediaBackend backend, String? libraryId}) => testMediaItem(
@@ -582,17 +682,22 @@ class _HubHarness {
   final _PagedHubClient client;
   final MultiServerProvider provider;
 
-  Widget wrap(Widget child, {TargetPlatform? platform}) => TranslationProvider(
-    child: ChangeNotifierProvider<MultiServerProvider>.value(
-      value: provider,
-      child: InputModeTracker(
-        child: MaterialApp(
-          theme: monoTheme(MonoPalette.dark).copyWith(platform: platform),
-          home: SizedBox(width: 1280, height: 720, child: child),
+  Widget wrap(Widget child, {TargetPlatform? platform, HiddenRecommendationSeriesProvider? hiddenSeries}) =>
+      TranslationProvider(
+        child: MultiProvider(
+          providers: [
+            ChangeNotifierProvider<MultiServerProvider>.value(value: provider),
+            if (hiddenSeries != null)
+              ChangeNotifierProvider<HiddenRecommendationSeriesProvider>.value(value: hiddenSeries),
+          ],
+          child: InputModeTracker(
+            child: MaterialApp(
+              theme: monoTheme(MonoPalette.dark).copyWith(platform: platform),
+              home: SizedBox(width: 1280, height: 720, child: child),
+            ),
+          ),
         ),
-      ),
-    ),
-  );
+      );
 }
 
 class _RecordingLogOutput extends LogOutput {

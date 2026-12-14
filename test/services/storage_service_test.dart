@@ -698,4 +698,57 @@ void main() {
       expect(s.getHiddenLibraries(), isEmpty);
     });
   });
+
+  group('Hidden recommendation series', () {
+    test('defaults to empty set and round-trips per active profile', () async {
+      final s = await StorageService.getInstance();
+      expect(s.getHiddenRecommendationSeries(), isEmpty);
+
+      await s.setActiveProfileId('local-user-1');
+      await s.saveHiddenRecommendationSeries({'srv-a:show-1', 'srv-b:show-2'});
+
+      await s.setActiveProfileId('local-user-2');
+      expect(s.getHiddenRecommendationSeries(), isEmpty);
+      await s.saveHiddenRecommendationSeries({'srv-a:show-3'});
+
+      await s.setActiveProfileId('local-user-1');
+      expect(s.getHiddenRecommendationSeries(), {'srv-a:show-1', 'srv-b:show-2'});
+
+      await s.setActiveProfileId('local-user-2');
+      expect(s.getHiddenRecommendationSeries(), {'srv-a:show-3'});
+    });
+
+    test('Plex Home profiles scope hidden recommendation series by home user UUID', () async {
+      const profileId = 'plex-home-acct1-379704d0c6601309';
+      const uuid = '379704d0c6601309';
+      final s = await StorageService.getInstance();
+
+      await s.saveHiddenRecommendationSeriesForProfile(profileId, {'srv-a:show-9'});
+
+      expect(s.prefs.getString('user_${uuid}_hidden_recommendation_series'), isNotNull);
+      expect(s.getHiddenRecommendationSeriesForProfile(profileId), {'srv-a:show-9'});
+    });
+
+    test('clearLibraryPreferences, clearLibraryPreferencesForServer, and Everywhere clean hidden series', () async {
+      final s = await StorageService.getInstance();
+      final serverA = ServerId('srv-a');
+
+      await s.setActiveProfileId('local-user-1');
+      await s.saveHiddenRecommendationSeries({'srv-a:show-1', 'srv-b:show-2'});
+
+      await s.setActiveProfileId('local-user-2');
+      await s.saveHiddenRecommendationSeries({'srv-a:show-1', 'srv-b:show-3'});
+
+      await s.clearLibraryPreferencesForServer(serverA, profileId: 'local-user-1');
+      expect(s.getHiddenRecommendationSeriesForProfile('local-user-1'), {'srv-b:show-2'});
+      expect(s.getHiddenRecommendationSeriesForProfile('local-user-2'), {'srv-a:show-1', 'srv-b:show-3'});
+
+      await s.clearLibraryPreferencesForServerEverywhere(serverA);
+      expect(s.getHiddenRecommendationSeriesForProfile('local-user-2'), {'srv-b:show-3'});
+
+      await s.setActiveProfileId('local-user-1');
+      await s.clearLibraryPreferences();
+      expect(s.getHiddenRecommendationSeries(), isEmpty);
+    });
+  });
 }

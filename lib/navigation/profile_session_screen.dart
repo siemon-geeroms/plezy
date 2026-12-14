@@ -18,6 +18,7 @@ import '../providers/companion_remote_provider.dart';
 import '../providers/discover_provider.dart';
 import '../providers/explore_provider.dart';
 import '../providers/hidden_libraries_provider.dart';
+import '../providers/hidden_recommendation_series_provider.dart';
 import '../providers/libraries_provider.dart';
 import '../providers/multi_server_provider.dart';
 import '../providers/playback_state_provider.dart';
@@ -255,6 +256,13 @@ class _ProfileSessionScreenState extends State<ProfileSessionScreen> {
                 lazy: true,
               ),
               ChangeNotifierProvider(
+                create: (context) => HiddenRecommendationSeriesProvider(
+                  storageService: context.read<StorageService>(),
+                  profileId: activeId,
+                ),
+                lazy: true,
+              ),
+              ChangeNotifierProvider(
                 create: (context) {
                   final activeProfile = context.read<ActiveProfileProvider>();
                   return LibrariesProvider(
@@ -271,6 +279,7 @@ class _ProfileSessionScreenState extends State<ProfileSessionScreen> {
                     context.read<MultiServerProvider>(),
                     context.read<HiddenLibrariesProvider>(),
                     context.read<LibrariesProvider>(),
+                    hiddenRecommendationSeries: context.read<HiddenRecommendationSeriesProvider>(),
                     // Created above in this same subtree, so its lifetime
                     // matches; the proxy reuses `previous`, so the reference
                     // stays valid for as long as this provider does.

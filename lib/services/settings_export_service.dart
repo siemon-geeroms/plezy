@@ -108,6 +108,7 @@ class SettingsExportService {
 
   static const Map<String, _PreferencePolicy> _userScopedPreferences = {
     'hidden_libraries': _PreferencePolicy(_typeString, userScoped: true),
+    'hidden_recommendation_series': _PreferencePolicy(_typeString, userScoped: true),
     'library_filters': _PreferencePolicy(_typeString, userScoped: true),
     'library_order': _PreferencePolicy(_typeString, userScoped: true),
   };
@@ -300,6 +301,10 @@ class SettingsExportService {
         skipped++;
         continue;
       }
+      if (baseKey == 'hidden_recommendation_series' && !_isValidJsonStringList(value)) {
+        skipped++;
+        continue;
+      }
       if (baseKey == SettingsService.globalShaderPreset.key && value is String && ShaderPreset.fromId(value) == null) {
         skipped++;
         continue;
@@ -382,6 +387,16 @@ class SettingsExportService {
       _typeStringList => value is List && value.every((element) => element is String),
       _ => false,
     };
+  }
+
+  static bool _isValidJsonStringList(Object? value) {
+    if (value is! String) return false;
+    try {
+      final decoded = jsonDecode(value);
+      return decoded is List && decoded.every((element) => element is String);
+    } catch (_) {
+      return false;
+    }
   }
 
   static Future<void> _writeTyped(SharedPreferencesWithCache prefs, String key, String type, Object? value) async {

@@ -18,6 +18,7 @@ import '../../mixins/mounted_set_state_mixin.dart';
 import '../../mixins/refreshable.dart';
 import '../../providers/account_preferences_controller.dart';
 import '../../providers/hidden_libraries_provider.dart';
+import '../../providers/hidden_recommendation_series_provider.dart';
 import '../../providers/download_provider.dart';
 import '../../providers/libraries_provider.dart';
 import '../../services/donation_service.dart';
@@ -892,12 +893,14 @@ class _SettingsScreenState extends State<SettingsScreen> with FocusableTab, Moun
           if (result == null) return; // user cancelled file picker
 
           final hiddenLibrariesProvider = context.read<HiddenLibrariesProvider>();
+          final hiddenRecommendationSeries = context.read<HiddenRecommendationSeriesProvider?>();
           final librariesProvider = context.read<LibrariesProvider>();
 
           // Import wrote directly to SharedPreferences, bypassing `write`. Push
           // fresh values into active listenables before providers re-read settings.
           _settingsService.refreshListenables();
           await hiddenLibrariesProvider.refresh();
+          await hiddenRecommendationSeries?.refresh();
           unawaited(librariesProvider.refresh());
           if (!mounted) return;
           final failures = await const SettingsMutationService().applyStoredEffects(

@@ -28,6 +28,7 @@ import 'package:plezy/mixins/tab_visibility_aware.dart';
 import 'package:plezy/providers/discover_provider.dart';
 import 'package:plezy/providers/download_provider.dart';
 import 'package:plezy/providers/hidden_libraries_provider.dart';
+import 'package:plezy/providers/hidden_recommendation_series_provider.dart';
 import 'package:plezy/providers/libraries_provider.dart';
 import 'package:plezy/providers/multi_server_provider.dart';
 import 'package:plezy/screens/libraries/libraries_screen.dart';
@@ -791,6 +792,79 @@ void main() {
     expect(find.byTooltip(t.libraries.manageLibraries), findsNothing);
     expect(_focusedLabel(), 'libraries_shuffle');
   });
+
+  testWidgets('Recommended filters hidden recommendation series while keeping Continue Watching and updates live', (
+    tester,
+  ) async {
+    final client = _HubClient();
+    final hiddenEp = testMediaItem(
+      id: 'ep-hidden',
+      title: 'Hidden Ep',
+      kind: MediaKind.episode,
+      backend: MediaBackend.plex,
+      grandparentId: 'show-1',
+      grandparentTitle: 'Hidden Show',
+      serverId: 'server',
+    );
+    final visibleEp = testMediaItem(
+      id: 'ep-visible',
+      title: 'Visible Ep',
+      kind: MediaKind.episode,
+      backend: MediaBackend.plex,
+      grandparentId: 'show-2',
+      grandparentTitle: 'Visible Show',
+      serverId: 'server',
+    );
+    client.hubs = [
+      MediaHub(
+        id: 'cw',
+        identifier: 'tv.inprogress.1',
+        title: 'Continue Watching',
+        type: 'episode',
+        serverId: 'server',
+        libraryId: 'movies',
+        size: 1,
+        items: [hiddenEp],
+      ),
+      MediaHub(
+        id: 'recent',
+        identifier: 'tv.recentlyadded.1',
+        title: 'Recently Added',
+        type: 'episode',
+        serverId: 'server',
+        libraryId: 'movies',
+        size: 2,
+        items: [hiddenEp, visibleEp],
+      ),
+    ];
+
+    final harness = await _Harness.create(
+      _GatedPreferences({'selected_library_key': _libraryA.globalKey}),
+      clients: [client],
+      libraryOrder: const [_libraryA],
+    );
+    addTearDown(harness.dispose);
+    harness.libraries.initialize(harness.multiServer.aggregationService);
+    final hiddenSeries = HiddenRecommendationSeriesProvider();
+    addTearDown(hiddenSeries.dispose);
+    await hiddenSeries.hideSeries('server:show-1');
+
+    await harness.pump(tester, hiddenSeries: hiddenSeries);
+
+    expect(_rowState(tester, 'cw').widget.hub.items.map((i) => i.id), ['ep-hidden']);
+    expect(_rowState(tester, 'recent').widget.hub.items.map((i) => i.id), ['ep-visible']);
+    final callsBeforeToggle = client.libraryHubCalls;
+
+    await hiddenSeries.hideSeries('server:show-2');
+    await tester.pumpAndSettle();
+    expect(find.byWidgetPredicate((w) => w is HubSection && w.hub.id == 'recent'), findsNothing);
+    expect(client.libraryHubCalls, callsBeforeToggle);
+
+    await hiddenSeries.unhideSeries('server:show-1');
+    await tester.pumpAndSettle();
+    expect(_rowState(tester, 'recent').widget.hub.items.map((i) => i.id), ['ep-hidden']);
+    expect(client.libraryHubCalls, callsBeforeToggle);
+  });
 }
 
 String? _focusedLabel() => FocusManager.instance.primaryFocus?.debugLabel;
@@ -856,6 +930,7 @@ final class _Harness {
     VoidCallback? onFirstPostFrame,
     ValueListenable<bool>? enabled,
     Size viewport = const Size(1280, 720),
+    HiddenRecommendationSeriesProvider? hiddenSeries,
   }) async {
     final downloads = NoSyncRulesDownloadProvider();
     addTearDown(downloads.dispose);
@@ -875,6 +950,8 @@ final class _Harness {
         providers: [
           ChangeNotifierProvider<LibrariesProvider>.value(value: libraries),
           ChangeNotifierProvider<HiddenLibrariesProvider>.value(value: hiddenLibraries),
+          if (hiddenSeries != null)
+            ChangeNotifierProvider<HiddenRecommendationSeriesProvider>.value(value: hiddenSeries),
           ChangeNotifierProvider<MultiServerProvider>.value(value: multiServer),
           ChangeNotifierProvider<DownloadProvider>.value(value: downloads),
         ],
